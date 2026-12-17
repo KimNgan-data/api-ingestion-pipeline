@@ -1,0 +1,48 @@
+name: Daily ingestion
+
+# Runs the pipeline end to end every day: extract -> validate -> clean -> load (bronze),
+# then a data quality gate. The Parquet output is kept as a build artifact for 14 days.
+on:
+  schedule:
+    - cron: "13 23 * * *" # 06:13 Vietnam time (UTC+7)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-ingestion
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Extract, validate and load to bronze
+        run: python src/ingest.py
+
+      - name: Data quality checks
+        run: python src/quality_checks.py
+
+      - name: Upload bronze data
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: bronze-${{ github.run_number }}
+          path: |
+            data/bronze/*.parquet
+            loi.json
+          retention-days: 14
+          if-no-files-found: warn
